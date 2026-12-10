@@ -14,7 +14,7 @@
 const SPRITE = { w: 363, h: 438 };
 const MESH_CONF = {
   face: "assets/eye/face_base.png",
-  mouth: "assets/eliza_mouth.png",   // legacy open-mouth patch (source for the mouth layers; not drawn)
+  cover: "assets/eye/eye_cover.png", // skin over the open-eye outline strokes (outer wings, inner dots); fades in as the eyes close
   mouthOpen: "assets/eye/mouth_open.png",
   mouthCover: "assets/eye/mouth_cover.png",
   white: "assets/eye/eye_white.png",
@@ -107,7 +107,7 @@ vec2 warp(vec2 uv){
 // Lid travel as a function of eye-open (0 closed .. 1 open), 0 = rest, 1 = on the lower-lid line.
 // Fast drop through the near-closed range so that at 0.2 the upper lash is on the lower lid line.
 float lidTravel(float o){
-  return 1.0 - pow(smoothstep(0.32, 1.0, o), 2.0);
+  return 1.0 - pow(smoothstep(0.30, 1.0, o), 1.5);
 }
 float lidProgress(float o, float t){
   float pr = lidTravel(o);
@@ -119,7 +119,7 @@ float lidProgress(float o, float t){
 void main(){
   vec2 uv;                 // rest position, sprite uv
   vec2 texUv;              // where the layer texture is sampled
-  if (u_kind == 0) {
+  if (u_kind == 0 || u_kind == 8) {
     uv = a_aux; texUv = uv;
   } else {
     float xw = u_xr.y - u_xr.x;
@@ -165,7 +165,7 @@ void main(){
   v_uv = texUv;
   v_rest = uv;
   v_lashY = 0.0; v_lashOrig = 0.0; v_ry = uv.y * u_size.y;
-  if (u_kind != 0) {
+  if (u_kind != 0 && u_kind != 8) {
     float xw = u_xr.y - u_xr.x;
     float px2 = (u_xr.x - 1.0) + a_aux.x * (xw + 2.0);
     float t2 = clamp((px2 - u_xr.x) / xw, 0.0, 1.0);
@@ -186,24 +186,26 @@ varying vec2 v_rest;
 varying float v_lashY;   // rest-space y (sprite px) of the upper lash lower edge at this x
 varying float v_ry;      // rest-space y (sprite px) of this fragment
 varying float v_lashOrig; // rest-space y of the upper lash's own lower edge (before moving)
-uniform sampler2D u_tex, u_mouth, u_white, u_whiteNI;
+uniform sampler2D u_tex, u_white, u_whiteNI;
 uniform float u_mouthAmt, u_alpha, u_wmix, u_open;
 uniform vec2 u_size;
 uniform vec2 u_gaze;       // iris offset in sprite uv
 uniform int u_kind;
-float lidTravelF(float o){ return 1.0 - pow(smoothstep(0.32, 1.0, o), 2.0); }
+float lidTravelF(float o){ return 1.0 - pow(smoothstep(0.30, 1.0, o), 1.5); }
 void main(){
   vec4 c;
   if (u_kind == 0) {
     c = texture2D(u_tex, v_uv);
+  } else if (u_kind == 8) {
+    c = texture2D(u_tex, v_uv) * u_alpha;
   } else if (u_kind == 1) {
     // eye white: cross-fade to the iris-erased white as the eye closes
     c = mix(texture2D(u_tex, v_uv), texture2D(u_whiteNI, v_uv), u_wmix);
-    c *= step(v_lashY - 0.3, v_ry);          // nothing above the upper lash edge
+    c *= step(v_lashY - 1.5, v_ry);   // tuck 1.5px under the lash so no gap/seam shows at its lower edge          // nothing above the upper lash edge
   } else if (u_kind == 2) {
     // iris slides with the gaze, clipped to the eye white and to below the upper lash edge
     c = texture2D(u_tex, v_uv - u_gaze) * texture2D(u_white, v_uv).a;
-    c *= step(v_lashY - 0.3, v_ry);
+    c *= step(v_lashY - 1.5, v_ry);   // tuck 1.5px under the lash so no gap/seam shows at its lower edge
     // near-closed: the thin slit under the lash shows the dark upper iris, not bright pink
     float slit = (1.0 - smoothstep(0.0, 3.5, v_ry - v_lashY)) * (1.0 - smoothstep(0.15, 0.85, u_open));
     c.rgb *= mix(1.0, 0.12, slit);
@@ -244,8 +246,9 @@ function spring(k, damp) {
 async function createMeshAvatar(canvas) {
   const gl = canvas.getContext("webgl", { premultipliedAlpha: true, alpha: true, antialias: false });
   if (!gl) throw new Error("no webgl");
-  const names = ["face", "mouth", "white", "iris", "lid", "lashU", "lashL", "whiteNoIris", "mouthOpen", "mouthCover"];
-  const imgs = await Promise.all(names.map((n) => loadImage(MESH_CONF[n])));
+  const names = ["face", "cover", "white", "iris", "lid", "lashU", "lashL", "whiteNoIris", "mouthOpen", "mouthCover"];
+  const ORIG = new URLSearchParams(location.search).has("orig");   // debug: draw the untouched bust (no layers) for A/B comparison
+  const imgs = await Promise.all(names.map((n) => loadImage(n === "face" && ORIG ? "assets/eliza_base.png" : MESH_CONF[n])));
   const imgAspect = imgs[0].width / imgs[0].height;
   const dbg = new URLSearchParams(location.search);
 
@@ -271,8 +274,7 @@ async function createMeshAvatar(canvas) {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   });
-  const UNIT = { face: 0, mouth: 1, white: 2, iris: 3, lid: 4, lashU: 5, lashL: 6, whiteNoIris: 7, mouthOpen: 8, mouthCover: 9 };
-  gl.uniform1i(gl.getUniformLocation(prog, "u_mouth"), UNIT.mouth);
+  const UNIT = { face: 0, cover: 1, white: 2, iris: 3, lid: 4, lashU: 5, lashL: 6, whiteNoIris: 7, mouthOpen: 8, mouthCover: 9 };
   gl.uniform1i(gl.getUniformLocation(prog, "u_white"), UNIT.white);
   gl.uniform1i(gl.getUniformLocation(prog, "u_whiteNI"), UNIT.whiteNoIris);
   gl.enable(gl.BLEND);
@@ -342,7 +344,7 @@ async function createMeshAvatar(canvas) {
   let talking = false, mouth = 0, mouthTarget = 0, mouthT = 0;
   // blink state machine: openness 1 -> 0 -> 1, natural timing
   let blinkAt = performance.now() + 1500, blinkStart = -1, doubleBlink = false, blinkDur = [70, 45, 130];
-  let yawnAt = performance.now() + ((dbg.has("yawn") || dbg.has("yawnp")) ? 0 : (180 + Math.random() * 300) * 1000);
+  let yawnAt = performance.now() + (dbg.has("yawnp") ? 0 : dbg.has("yawn") ? 5000 : (180 + Math.random() * 300) * 1000);
   let yawnStart = -1, yawnDur = 3000, yawnBlinkAfter = false;
   const forceOpen = dbg.has("eyeopen") ? Math.max(0, Math.min(1, parseFloat(dbg.get("eyeopen")))) : null;
   const freeze = dbg.has("freeze");
@@ -468,9 +470,21 @@ async function createMeshAvatar(canvas) {
     gl.uniform2f(U.u_gaze, 0, 0);
     drawLayer(0, meshes.body, UNIT.face);
 
+    if (ORIG) return;
+    // skin over the open-eye outline (outer wings, inner dots): fades in with the lid, so a closing/closed eye
+    // leaves only the closed-lid line. Same body warp, drawn under the eye layers.
+    {
+      const q = Math.min(1, Math.max(0, (eyeOpen - 0.30) / 0.70));
+      const tr = 1 - Math.pow(q * q * (3 - 2 * q), 1.5);     // same lid travel as the shader
+      const k = Math.min(1, Math.max(0, (tr - 0.02) / 0.02));   // near-instant switch (a slow cross-fade leaves grey ghost corners)
+      const cov = k * k * (3 - 2 * k);
+      if (cov > 0.002) drawLayer(8, meshes.body, UNIT.cover, cov);
+    }
+
     // eyes: iris follows the head turn a little (sprite px -> uv)
-    const gx = Math.max(-1, Math.min(1, yaw * 1.1)) * 1.4 / SPRITE.w;
-    const gy = Math.max(-1, Math.min(1, pitch * 1.1)) * 0.9 / SPRITE.h;
+    const gz = freeze ? 0 : 1;
+    const gx = Math.max(-1, Math.min(1, yaw * 1.1)) * gz * 1.4 / SPRITE.w;
+    const gy = Math.max(-1, Math.min(1, pitch * 1.1)) * gz * 0.9 / SPRITE.h;
     for (const e of EYES) {
       gl.uniform2f(U.u_xr, e.xA, e.xB);
       gl.uniform3fv(U.u_top, e.top); gl.uniform3fv(U.u_bot, e.bot);
