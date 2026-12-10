@@ -3,6 +3,8 @@
 Reads are public. Every write needs `Authorization: Bearer $ELIZA_ROOM_TOKEN`.
 """
 import hmac
+import re
+import secrets
 import json
 import os
 import sqlite3
@@ -11,10 +13,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
-from fastapi import Depends, FastAPI, Header, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 JST = timezone(timedelta(hours=9))
 DATA_DIR = Path(os.environ.get("ELIZA_ROOM_DATA_DIR", "/data"))
@@ -48,6 +50,11 @@ with db() as con:
         CREATE TABLE IF NOT EXISTS diary (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           date TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,
+          created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS hidden_key (id INTEGER PRIMARY KEY CHECK (id = 1), slug TEXT NOT NULL, created_at TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS hidden_entries (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          date TEXT NOT NULL, time TEXT NOT NULL, body TEXT NOT NULL,
           created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS readings (
           at TEXT NOT NULL, room_t REAL, room_h REAL, out_t REAL, out_h REAL);
@@ -129,6 +136,21 @@ def history(con, hours=24):
     return out
 
 
+@app.middleware("http")
+async def noindex_404(request, call_next):
+    # /<slug> (no trailing slash) -> /<slug>/ so the page's relative API path resolves
+    seg = request.url.path.strip("/")
+    if request.method in ("GET", "HEAD") and seg and "/" not in seg and request.url.path == "/" + seg:
+        with db() as con:
+            known = current_slug(con)
+        if known and hmac.compare_digest(seg.encode(), known.encode()):
+            return Response(status_code=307, headers={**NOINDEX, "Location": seg + "/"})
+    resp = await call_next(request)
+    if resp.status_code == 404:
+        resp.headers["X-Robots-Tag"] = "noindex, nofollow"
+    return resp
+
+
 @app.get("/api/state")
 def state():
     with db() as con:
@@ -208,6 +230,151 @@ def delete_diary(entry_id: int):
     if not n:
         raise HTTPException(404, "not found")
     return {"deleted": entry_id}
+
+
+# ---------------------------------------------------------------------------
+# Hidden notebook. The path segment is random, generated here on request and
+# kept in the DB (data volume). It is never written into the repo.
+# A wrong path segment gets the same 404 as anything else.
+# ---------------------------------------------------------------------------
+URA = Path(__file__).parent / "ura"
+NOINDEX = {"X-Robots-Tag": "noindex, nofollow", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+_SLUG_RE = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
+_TIME_RE = r"^([01]\d|2[0-3]):[0-5]\d$"
+_DATE_RE = r"^\d{4}-\d{2}-\d{2}$"
+
+
+def current_slug(con):
+    r = con.execute("SELECT slug FROM hidden_key WHERE id = 1").fetchone()
+    return r["slug"] if r else None
+
+
+def check_slug(slug: str):
+    with db() as con:
+        known = current_slug(con)
+    if not known or not hmac.compare_digest(slug.encode(), known.encode()):
+        raise HTTPException(404, "Not Found")
+
+
+class SlugIn(BaseModel):
+    slug: Optional[str] = Field(default=None, min_length=32, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
+
+
+class HiddenIn(BaseModel):
+    body: str = Field(min_length=1, max_length=20000)
+    date: Optional[str] = None
+    time: Optional[str] = None
+
+    def validated(self):
+        for v, pat in ((self.date, _DATE_RE), (self.time, _TIME_RE)):
+            if v is not None and not re.fullmatch(pat, v):
+                raise HTTPException(422, "invalid date or time")
+        return self
+
+
+class HiddenPatch(BaseModel):
+    body: Optional[str] = Field(default=None, min_length=1, max_length=20000)
+    date: Optional[str] = None
+    time: Optional[str] = None
+
+    def validated(self):
+        for v, pat in ((self.date, _DATE_RE), (self.time, _TIME_RE)):
+            if v is not None and not re.fullmatch(pat, v):
+                raise HTTPException(422, "invalid date or time")
+        return self
+
+
+@app.get("/api/admin/hidden-path", dependencies=[Depends(require_token)])
+def admin_get_hidden_path():
+    with db() as con:
+        return JSONResponse({"slug": current_slug(con)}, headers=NOINDEX)
+
+
+@app.post("/api/admin/hidden-path", dependencies=[Depends(require_token)])
+def admin_set_hidden_path(s: SlugIn = SlugIn()):
+    """Set the hidden path segment to the given one, or generate a new random one
+    (also what happens on rotation). Returns it; nothing else reveals it."""
+    slug = s.slug or secrets.token_urlsafe(32)
+    with db() as con:
+        con.execute(
+            "INSERT INTO hidden_key(id, slug, created_at) VALUES(1, ?, ?) "
+            "ON CONFLICT(id) DO UPDATE SET slug = excluded.slug, created_at = excluded.created_at",
+            (slug, now_iso()),
+        )
+    return JSONResponse({"slug": slug}, headers=NOINDEX)
+
+
+def parse_body(raw: bytes, model):
+    try:
+        return model.model_validate_json(raw or b"{}")
+    except ValidationError:
+        raise HTTPException(422, "invalid body")
+
+
+def hidden_rows(con):
+    rows = con.execute(
+        "SELECT id, date, time, body, created_at, updated_at FROM hidden_entries ORDER BY date DESC, time DESC, id DESC"
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.get("/{slug}/", include_in_schema=False)
+def hidden_page(slug: str):
+    check_slug(slug)
+    return HTMLResponse((URA / "index.html").read_text(encoding="utf-8"), headers=NOINDEX)
+
+
+@app.get("/{slug}/api/entries", include_in_schema=False)
+def hidden_list(slug: str):
+    check_slug(slug)
+    with db() as con:
+        return JSONResponse({"entries": hidden_rows(con)}, headers=NOINDEX)
+
+
+@app.post("/{slug}/api/entries", include_in_schema=False)
+async def hidden_create(slug: str, request: Request, authorization: Optional[str] = Header(default=None)):
+    check_slug(slug)
+    require_token(authorization)
+    e = parse_body(await request.body(), HiddenIn).validated()
+    n = datetime.now(JST)
+    t = now_iso()
+    with db() as con:
+        cur = con.execute(
+            "INSERT INTO hidden_entries(date, time, body, created_at, updated_at) VALUES(?,?,?,?,?)",
+            (e.date or n.strftime("%Y-%m-%d"), e.time or n.strftime("%H:%M"), e.body, t, t),
+        )
+        r = con.execute("SELECT * FROM hidden_entries WHERE id=?", (cur.lastrowid,)).fetchone()
+    return JSONResponse(dict(r), headers=NOINDEX)
+
+
+@app.put("/{slug}/api/entries/{entry_id}", include_in_schema=False)
+async def hidden_update(slug: str, entry_id: int, request: Request, authorization: Optional[str] = Header(default=None)):
+    check_slug(slug)
+    require_token(authorization)
+    e = parse_body(await request.body(), HiddenPatch).validated()
+    with db() as con:
+        r = con.execute("SELECT * FROM hidden_entries WHERE id=?", (entry_id,)).fetchone()
+        if not r:
+            raise HTTPException(404, "Not Found")
+        cur = dict(r)
+        cur.update({k: v for k, v in e.model_dump().items() if v is not None})
+        cur["updated_at"] = now_iso()
+        con.execute(
+            "UPDATE hidden_entries SET date=?, time=?, body=?, updated_at=? WHERE id=?",
+            (cur["date"], cur["time"], cur["body"], cur["updated_at"], entry_id),
+        )
+    return JSONResponse(cur, headers=NOINDEX)
+
+
+@app.delete("/{slug}/api/entries/{entry_id}", include_in_schema=False)
+def hidden_delete(slug: str, entry_id: int, authorization: Optional[str] = Header(default=None)):
+    check_slug(slug)
+    require_token(authorization)
+    with db() as con:
+        n = con.execute("DELETE FROM hidden_entries WHERE id=?", (entry_id,)).rowcount
+    if not n:
+        raise HTTPException(404, "Not Found")
+    return JSONResponse({"deleted": entry_id}, headers=NOINDEX)
 
 
 @app.get("/")

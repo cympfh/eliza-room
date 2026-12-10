@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="referrer" content="no-referrer">
+<title>ノート</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;background:#141416;color:#b9b5ae;
+  font-family:"Hiragino Mincho ProN","Yu Mincho",YuMincho,"Noto Serif JP",serif}
+main{max-width:620px;margin:0 auto;padding:56px 22px 80px}
+h1{font-size:15px;font-weight:normal;letter-spacing:.35em;color:#6f6b66;margin:0 0 44px;text-align:center}
+ol{list-style:none;margin:0;padding:0}
+li{padding:22px 0;border-top:1px solid #26262a}
+li:last-child{border-bottom:1px solid #26262a}
+time{display:block;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:#5d5a56;letter-spacing:.08em;margin-bottom:10px}
+.body{white-space:pre-wrap;line-height:2;font-size:15px;color:#c9c5be}
+.empty{color:#4f4d4a;text-align:center;font-size:13px;padding:30px 0}
+</style>
+</head>
+<body>
+<main>
+<h1>ノート</h1>
+<ol id="list"><li class="empty">……</li></ol>
+</main>
+<script>
+(async () => {
+  const ol = document.getElementById("list");
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  try {
+    const r = await fetch("api/entries", { cache: "no-store", referrerPolicy: "no-referrer" });
+    if (!r.ok) throw new Error(r.status);
+    const { entries } = await r.json();
+    ol.innerHTML = entries.length
+      ? entries.map((e) => `<li><time>${esc(e.date.replaceAll("-", "."))} ${esc(e.time)}</time><div class="body">${esc(e.body)}</div></li>`).join("")
+      : `<li class="empty">まだ何も書かれていない。</li>`;
+  } catch (e) {
+    ol.innerHTML = `<li class="empty">……</li>`;
+  }
+})();
+</script>
+</body>
+</html>
