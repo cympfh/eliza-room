@@ -98,3 +98,29 @@ footer{text-align:center;font-size:11px;color:var(--ink2);margin-top:18px;font-f
   .clock{font-size:3.2em}
 }
 @media (prefers-reduced-motion:reduce){.bg{animation:none}.live .dot{animation:none}}
+
+/* ---------- diary archive (month jump, pager, permalink) ---------- */
+.diary-tools{display:flex;justify-content:flex-end;gap:8px;padding:8px 0 2px}
+.diary-tools[hidden]{display:none}
+.month-pick{display:inline-flex;align-items:center;gap:6px;font-family:var(--dot);font-size:12px;color:var(--ink2)}
+.month-pick select{font:inherit;font-size:13px;color:var(--ink);background:#fff;border:1px solid var(--line);
+  border-radius:8px;padding:5px 8px;max-width:60vw}
+.entries .link{flex:none;align-self:center;color:var(--ink2);text-decoration:none;font-size:14px;line-height:1;
+  padding:6px 6px;border-radius:6px;opacity:.55}
+.entries .link:hover,.entries .link:focus-visible{opacity:1;background:var(--paper)}
+.entries li.hl{background:linear-gradient(90deg,rgba(185,168,232,.18),transparent 70%)}
+.pager{display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:6px;padding:12px 0 2px;
+  border-top:1px dashed var(--line);margin-top:2px;font-family:var(--dot);font-size:13px}
+.pager[hidden]{display:none}
+.pager button{font:inherit;color:var(--ink);background:#fff;border:1px solid var(--line);border-radius:8px;
+  min-width:38px;min-height:36px;padding:4px 9px;cursor:pointer;box-shadow:0 1px 0 var(--line)}
+.pager button:hover:not(:disabled){border-color:var(--lav)}
+.pager button:disabled{opacity:.35;cursor:default;box-shadow:none}
+.pager button.cur{background:var(--lav2);border-color:var(--lav2);color:#fff;font-weight:700}
+.pager .gap{color:var(--ink2);padding:0 2px}
+@media (max-width:640px){
+  .entries details summary{flex-wrap:wrap;gap:2px 10px}
+  .entries .d{flex:1 1 100%}
+  .entries .t{flex:1;order:3}
+  .entries .link,.entries .chev{order:4}
+}

@@ -10,7 +10,13 @@ Elizaの部屋。VTuber配信画面ふうの 16:9 ルームビュー（右下に
 
 | method | path | 認証 | body |
 |---|---|---|---|
-| GET | `/api/state` | なし | — （sensors, hitokoto, diary, 24h history） |
+| GET | `/api/state` | なし | — （sensors, hitokoto, diary（最新10件まで）, diary_total, 24h history） |
+| GET | `/api/diary` | なし | — 日記を新しい順に 1 ページずつ。`limit`（既定10, 最大50）`offset` `before=<id>`（その id より古いものから）`month=YYYY-MM` `id=<id>` / `date=YYYY-MM-DD`（その記事があるページへ移動）。返り値は `entries, total, grand_total, limit, offset, page, pages, has_more, next_before, month, target` |
+| GET | `/api/diary/months` | なし | — `{"months":[{"month":"2026-12","count":10}, ...]}` 新しい月から |
+
+隠しノート側: `GET /<slug>/api/entries` はページング用のパラメータ（`limit` `offset` `before` `month` `id` `date`）を付けなければ従来どおり全件 `{"entries":[...]}`。付けると上と同じページ形式。`GET /<slug>/api/entries/months` は月ごとの件数。
+
+画面のリンク: 表は `?id=<id>` または `#YYYY-MM-DD`、裏も同じ（`?page=<n>&month=YYYY-MM` でページ・月も指定できる）。
 | POST | `/api/sensors` | 要 | `{"room":{"temperature":23.6,"humidity":56},"outdoor":{...},"weather":{"icon":"🌦","label":"小雨","high":8,"low":6,"note":"..."}}` |
 | POST | `/api/hitokoto` | 要 | `{"text":"ひとこと","status":"今やってること","activity":"補足"}` |
 | POST | `/api/diary` | 要 | `{"date":"2026-12-10","title":"...","body":"..."}` |

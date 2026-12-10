@@ -58,7 +58,11 @@
 
     <div class="card diary">
       <div class="diary-h"><span>Elizaの日記</span><span class="count" id="diaryCount"></span></div>
+      <div class="diary-tools" id="diaryTools" hidden>
+        <label class="month-pick">月<select id="diaryMonth" aria-label="月で移動"><option value="">すべて</option></select></label>
+      </div>
       <ol class="entries" id="entries"><li class="empty">まだ日記はありません</li></ol>
+      <nav class="pager" id="diaryPager" aria-label="日記のページ送り" hidden></nav>
     </div>
   </section>
 

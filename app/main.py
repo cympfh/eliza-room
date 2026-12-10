@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
@@ -120,9 +120,118 @@ class DiaryPatch(BaseModel):
     body: Optional[str] = Field(default=None, min_length=1, max_length=10000)
 
 
-def diary_rows(con, limit=50):
+def diary_rows(con, limit=10):
     rows = con.execute("SELECT * FROM diary ORDER BY date DESC, id DESC LIMIT ?", (limit,)).fetchall()
     return [dict(r) for r in rows]
+
+
+# ---------------------------------------------------------------------------
+# Paged diary / notebook archive (newest first).
+# Ordering key ("rank"): newest = 0. Both tables are ordered by date DESC,
+# then (hidden only) time DESC, then id DESC.
+# ---------------------------------------------------------------------------
+PAGE_SIZE = 10
+MAX_PAGE_SIZE = 50
+_DATE_RE = r"^\d{4}-\d{2}-\d{2}$"
+_MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+
+
+class Archive:
+    def __init__(self, table: str, cols: str, timed: bool):
+        self.table = table
+        self.cols = cols
+        self.order = "date DESC, time DESC, id DESC" if timed else "date DESC, id DESC"
+        # rows strictly newer than a row with key (d, t, i)
+        if timed:
+            self.newer = ("(date > :d OR (date = :d AND time > :t) OR "
+                          "(date = :d AND time = :t AND id > :i))")
+        else:
+            self.newer = "(date > :d OR (date = :d AND id > :i))"
+
+
+PUBLIC_ARCHIVE = Archive("diary", "id, date, title, body, created_at, updated_at", timed=False)
+HIDDEN_ARCHIVE = Archive("hidden_entries", "id, date, time, body, created_at, updated_at", timed=True)
+
+
+def _key(row) -> dict:
+    k = {"d": row["date"], "i": row["id"]}
+    if "time" in row.keys():
+        k["t"] = row["time"]
+    return k
+
+
+def _rank(con, a: Archive, row) -> int:
+    return con.execute(f"SELECT COUNT(*) FROM {a.table} WHERE {a.newer}", _key(row)).fetchone()[0]
+
+
+def archive_page(con, a: Archive, limit: int, offset: int, before: Optional[int], month: Optional[str],
+                 target_id: Optional[int] = None, target_date: Optional[str] = None) -> dict:
+    where, args = "", []
+    if month:
+        where = " WHERE substr(date, 1, 7) = ?"
+        args = [month]
+    total = con.execute(f"SELECT COUNT(*) FROM {a.table}{where}", args).fetchone()[0]
+    grand_total = con.execute(f"SELECT COUNT(*) FROM {a.table}").fetchone()[0]
+
+    target = None
+    if before is not None:
+        b = con.execute(f"SELECT * FROM {a.table} WHERE id=?", (before,)).fetchone()
+        if b is not None:
+            offset = _newer_in_month(con, a, b, month) if month else _rank(con, a, b) + 1
+    t = None
+    if target_id is not None:
+        t = con.execute(f"SELECT * FROM {a.table} WHERE id=?", (target_id,)).fetchone()
+    elif target_date is not None:  # newest entry on that day
+        t = con.execute(f"SELECT * FROM {a.table} WHERE date=? ORDER BY {a.order} LIMIT 1", (target_date,)).fetchone()
+    if t is not None:
+        target = {"id": t["id"], "rank": _rank(con, a, t)}
+        if not month or t["date"][:7] == month:
+            pos = _newer_in_month(con, a, t, month) if month else target["rank"]
+            offset = (pos // limit) * limit
+            target["in_page"] = True
+        else:
+            target["in_page"] = False
+    elif target_id is not None or target_date is not None:
+        target = {"id": None, "rank": None, "in_page": False}
+    offset = max(0, offset)
+    rows = con.execute(
+        f"SELECT {a.cols} FROM {a.table}{where} ORDER BY {a.order} LIMIT ? OFFSET ?",
+        [*args, limit, offset],
+    ).fetchall()
+    entries = [dict(r) for r in rows]
+    return {
+        "entries": entries,
+        "total": total,
+        "grand_total": grand_total,
+        "limit": limit,
+        "offset": offset,
+        "page": offset // limit + 1,
+        "pages": max(1, -(-total // limit)),
+        "has_more": offset + len(entries) < total,
+        "next_before": entries[-1]["id"] if entries and offset + len(entries) < total else None,
+        "month": month,
+        "target": target,
+    }
+
+
+def _newer_in_month(con, a: Archive, row, month: str) -> int:
+    return con.execute(
+        f"SELECT COUNT(*) FROM {a.table} WHERE ({a.newer}) AND substr(date, 1, 7) = :m",
+        {**_key(row), "m": month},
+    ).fetchone()[0]
+
+
+def archive_months(con, a: Archive) -> list[dict]:
+    rows = con.execute(
+        f"SELECT substr(date, 1, 7) AS month, COUNT(*) AS count FROM {a.table} GROUP BY month ORDER BY month DESC"
+    ).fetchall()
+    return [{"month": r["month"], "count": r["count"]} for r in rows]
+
+
+def check_month(month: Optional[str]) -> Optional[str]:
+    if month is not None and not _MONTH_RE.fullmatch(month):
+        raise HTTPException(422, "invalid month (YYYY-MM)")
+    return month
 
 
 def history(con, hours=24):
@@ -160,6 +269,7 @@ def state():
             "sensors": kv_get(con, "sensors"),
             "hitokoto": kv_get(con, "hitokoto"),
             "diary": diary_rows(con),
+            "diary_total": con.execute("SELECT COUNT(*) FROM diary").fetchone()[0],
             "history": history(con),
         }
 
@@ -233,6 +343,28 @@ def delete_diary(entry_id: int):
     return {"deleted": entry_id}
 
 
+@app.get("/api/diary")
+def list_diary(
+    limit: int = Query(default=PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
+    offset: int = Query(default=0, ge=0),
+    before: Optional[int] = Query(default=None, ge=1),
+    month: Optional[str] = None,
+    id: Optional[int] = Query(default=None, ge=1),
+    date: Optional[str] = Query(default=None, pattern=_DATE_RE),
+):
+    """One page of the public diary, newest first. `id` / `date` jump to the page
+    holding that entry (newest entry of that day for `date`)."""
+    check_month(month)
+    with db() as con:
+        return archive_page(con, PUBLIC_ARCHIVE, limit, offset, before, month, id, date)
+
+
+@app.get("/api/diary/months")
+def diary_months():
+    with db() as con:
+        return {"months": archive_months(con, PUBLIC_ARCHIVE)}
+
+
 # ---------------------------------------------------------------------------
 # Hidden notebook. The path segment is random, generated here on request and
 # kept in the DB (data volume). It is never written into the repo.
@@ -242,7 +374,6 @@ URA = Path(__file__).parent / "ura"
 NOINDEX = {"X-Robots-Tag": "noindex, nofollow", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
 _SLUG_RE = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
 _TIME_RE = r"^([01]\d|2[0-3]):[0-5]\d$"
-_DATE_RE = r"^\d{4}-\d{2}-\d{2}$"
 
 
 def current_slug(con):
@@ -325,11 +456,34 @@ def hidden_page(slug: str):
     return HTMLResponse((URA / "index.html").read_text(encoding="utf-8"), headers=NOINDEX)
 
 
-@app.get("/{slug}/api/entries", include_in_schema=False)
-def hidden_list(slug: str):
+@app.get("/{slug}/api/entries/months", include_in_schema=False)
+def hidden_months(slug: str):
     check_slug(slug)
     with db() as con:
-        return JSONResponse({"entries": hidden_rows(con)}, headers=NOINDEX)
+        return JSONResponse({"months": archive_months(con, HIDDEN_ARCHIVE)}, headers=NOINDEX)
+
+
+@app.get("/{slug}/api/entries", include_in_schema=False)
+def hidden_list(
+    slug: str,
+    limit: Optional[int] = Query(default=None, ge=1, le=MAX_PAGE_SIZE),
+    offset: int = Query(default=0, ge=0),
+    before: Optional[int] = Query(default=None, ge=1),
+    month: Optional[str] = None,
+    id: Optional[int] = Query(default=None, ge=1),
+    date: Optional[str] = Query(default=None, pattern=_DATE_RE),
+):
+    """Without any paging parameter the whole notebook is returned, as before.
+    With limit/offset/before/month/id/date it returns one page (default 10)."""
+    check_slug(slug)
+    check_month(month)
+    paged = any(v is not None for v in (limit, before, month, id, date)) or offset
+    with db() as con:
+        if not paged:
+            return JSONResponse({"entries": hidden_rows(con)}, headers=NOINDEX)
+        return JSONResponse(
+            archive_page(con, HIDDEN_ARCHIVE, limit or PAGE_SIZE, offset, before, month, id, date), headers=NOINDEX
+        )
 
 
 @app.post("/{slug}/api/entries", include_in_schema=False)

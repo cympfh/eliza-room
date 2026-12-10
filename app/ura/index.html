@@ -12,34 +12,201 @@
 html,body{margin:0;background:#141416;color:#b9b5ae;
   font-family:"Hiragino Mincho ProN","Yu Mincho",YuMincho,"Noto Serif JP",serif}
 main{max-width:620px;margin:0 auto;padding:56px 22px 80px}
-h1{font-size:15px;font-weight:normal;letter-spacing:.35em;color:#6f6b66;margin:0 0 44px;text-align:center}
+h1{font-size:15px;font-weight:normal;letter-spacing:.35em;color:#6f6b66;margin:0 0 28px;text-align:center}
+.tools{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:0 0 18px;
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:#5d5a56;letter-spacing:.08em}
+.tools[hidden]{display:none}
+.tools select{font:inherit;color:#9a958e;background:#1b1b1e;border:1px solid #2c2c30;border-radius:4px;padding:5px 6px;max-width:60vw}
 ol{list-style:none;margin:0;padding:0}
-li{padding:22px 0;border-top:1px solid #26262a}
+li{border-top:1px solid #26262a}
 li:last-child{border-bottom:1px solid #26262a}
-time{display:block;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:#5d5a56;letter-spacing:.08em;margin-bottom:10px}
-.body{white-space:pre-wrap;line-height:2;font-size:15px;color:#c9c5be}
+li.hl{background:linear-gradient(90deg,rgba(160,150,130,.07),transparent 80%)}
+details summary{list-style:none;cursor:pointer;display:flex;gap:14px;align-items:baseline;padding:16px 0;
+  touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+details summary::-webkit-details-marker{display:none}
+time{flex:none;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:#5d5a56;letter-spacing:.08em}
+.snip{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;color:#8d8882}
+details[open] .snip{opacity:.45}
+.chev{flex:none;color:#4f4d4a;transition:transform .2s;font-size:13px}
+details[open] .chev{transform:rotate(90deg)}
+.body{white-space:pre-wrap;line-height:2;font-size:15px;color:#c9c5be;padding:0 0 24px}
 .empty{color:#4f4d4a;text-align:center;font-size:13px;padding:30px 0}
+.pager{display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:6px;margin-top:26px;
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+.pager[hidden]{display:none}
+.pager button{font:inherit;color:#9a958e;background:transparent;border:1px solid #2c2c30;border-radius:4px;
+  min-width:36px;min-height:36px;padding:4px 9px;cursor:pointer}
+.pager button:hover:not(:disabled){border-color:#55514c}
+.pager button:disabled{opacity:.3;cursor:default}
+.pager button.cur{color:#d8d3cb;border-color:#6f6b66}
+.pager .gap{color:#4f4d4a}
+@media (max-width:480px){
+  main{padding:36px 16px 60px}
+  details summary{gap:10px;padding:15px 0}
+}
 </style>
 </head>
 <body>
 <main>
 <h1>ノート</h1>
+<div class="tools" id="tools" hidden>
+  <span id="count"></span>
+  <label>月 <select id="month" aria-label="月で移動"><option value="">すべて</option></select></label>
+</div>
 <ol id="list"><li class="empty">……</li></ol>
+<nav class="pager" id="pager" aria-label="ページ送り" hidden></nav>
 </main>
 <script>
-(async () => {
+(() => {
+  const PAGE = 10;
   const ol = document.getElementById("list");
+  const pager = document.getElementById("pager");
+  const monthSel = document.getElementById("month");
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  try {
-    const r = await fetch("api/entries", { cache: "no-store", referrerPolicy: "no-referrer" });
-    if (!r.ok) throw new Error(r.status);
-    const { entries } = await r.json();
-    ol.innerHTML = entries.length
-      ? entries.map((e) => `<li><time>${esc(e.date.replaceAll("-", "."))} ${esc(e.time)}</time><div class="body">${esc(e.body)}</div></li>`).join("")
-      : `<li class="empty">まだ何も書かれていない。</li>`;
-  } catch (e) {
-    ol.innerHTML = `<li class="empty">……</li>`;
+  const st = { page: 1, month: "", targetId: null, scroll: false, seq: 0 };
+  const openIds = new Set(), userSet = new Set();
+
+  function readLocation() {
+    const q = new URLSearchParams(location.search);
+    const h = decodeURIComponent(location.hash.replace(/^#/, ""));
+    let targetId = null, targetDate = null, m;
+    if (/^\d+$/.test(q.get("id") || "")) targetId = Number(q.get("id"));
+    if ((m = h.match(/^(?:id=|e-?)(\d+)$/))) targetId = Number(m[1]);
+    if ((m = h.match(/^(\d{4}-\d{2}-\d{2})$/))) targetDate = m[1];
+    st.month = /^\d{4}-(0[1-9]|1[0-2])$/.test(q.get("month") || "") ? q.get("month") : "";
+    st.page = Math.max(1, parseInt(q.get("page") || "1", 10) || 1);
+    return { targetId, targetDate, jump: targetId != null || targetDate != null };
   }
+
+  function writeLocation() {
+    const q = new URLSearchParams(location.search);
+    q.delete("page"); q.delete("month");
+    if (st.month) q.set("month", st.month);
+    if (st.page > 1) q.set("page", String(st.page));
+    const qs = q.toString();
+    history.replaceState(null, "", location.pathname + (qs ? `?${qs}` : "") + location.hash);
+  }
+
+  function clearLink() {
+    const q = new URLSearchParams(location.search);
+    q.delete("id");
+    const qs = q.toString();
+    history.replaceState(null, "", location.pathname + (qs ? `?${qs}` : ""));
+  }
+
+  function snippet(body) {
+    const line = String(body).split(/\r?\n/).map((s) => s.trim()).find((s) => s) || "";
+    const chars = [...line];
+    return chars.length > 40 ? chars.slice(0, 40).join("") + "…" : line;
+  }
+
+  function pagerHTML(page, pages) {
+    if (pages <= 1) return "";
+    const list = [...new Set([1, pages, page - 1, page, page + 1])].filter((n) => n >= 1 && n <= pages).sort((a, b) => a - b);
+    let out = `<button type="button" data-page="${page - 1}" ${page <= 1 ? "disabled" : ""} aria-label="新しいページ">‹ 新しい</button>`;
+    let prev = 0;
+    for (const n of list) {
+      if (n - prev > 1) out += `<span class="gap">…</span>`;
+      out += `<button type="button" data-page="${n}" class="${n === page ? "cur" : ""}" ${n === page ? 'aria-current="page"' : ""}>${n}</button>`;
+      prev = n;
+    }
+    out += `<button type="button" data-page="${page + 1}" ${page >= pages ? "disabled" : ""} aria-label="古いページ">古い ›</button>`;
+    return out;
+  }
+
+  async function loadMonths() {
+    try {
+      const r = await fetch("api/entries/months", { cache: "no-store", referrerPolicy: "no-referrer" });
+      if (!r.ok) return;
+      const months = (await r.json()).months || [];
+      monthSel.innerHTML = `<option value="">すべて</option>` + months.map((m) => {
+        const [y, mo] = m.month.split("-");
+        return `<option value="${esc(m.month)}">${y}年${Number(mo)}月（${m.count}）</option>`;
+      }).join("");
+      monthSel.value = st.month;
+    } catch (e) { /* ignore */ }
+  }
+
+  async function load(jump) {
+    const seq = ++st.seq;
+    const q = new URLSearchParams({ limit: String(PAGE) });
+    if (st.month) q.set("month", st.month);
+    if (jump && jump.targetId != null) q.set("id", String(jump.targetId));
+    else if (jump && jump.targetDate) q.set("date", jump.targetDate);
+    else q.set("offset", String((st.page - 1) * PAGE));
+    let data;
+    try {
+      const r = await fetch(`api/entries?${q}`, { cache: "no-store", referrerPolicy: "no-referrer" });
+      if (!r.ok) throw new Error(r.status);
+      data = await r.json();
+    } catch (e) {
+      ol.innerHTML = `<li class="empty">……</li>`;
+      return;
+    }
+    if (seq !== st.seq) return;
+    st.page = data.page || 1;
+    if (jump && jump.jump) {
+      st.targetId = data.target && data.target.in_page ? data.target.id : null;
+      st.scroll = st.targetId != null;
+    }
+    render(data);
+    writeLocation();
+  }
+
+  function render(data) {
+    const list = data.entries || [];
+    const grand = data.grand_total ?? data.total ?? list.length;
+    document.getElementById("tools").hidden = grand === 0;
+    document.getElementById("count").textContent = grand
+      ? (st.month ? `${data.total}件 / 全${grand}件` : `${grand}件`) : "";
+    ol.innerHTML = list.length
+      ? list.map((e, i) => {
+          const id = String(e.id);
+          const newest = data.offset === 0 && i === 0;
+          let open;
+          if (userSet.has(id)) open = openIds.has(id);
+          else if (st.targetId != null) open = e.id === st.targetId;
+          else open = newest;
+          const hl = st.targetId != null && e.id === st.targetId;
+          return `<li class="${hl ? "hl" : ""}" id="e-${e.id}"><details data-id="${e.id}" ${open ? "open" : ""}>
+            <summary><time>${esc(e.date.replaceAll("-", "."))} ${esc(e.time)}</time><span class="snip">${esc(snippet(e.body))}</span><span class="chev">›</span></summary>
+            <div class="body">${esc(e.body)}</div></details></li>`;
+        }).join("")
+      : `<li class="empty">まだ何も書かれていない。</li>`;
+    ol.querySelectorAll("details").forEach((d) => d.addEventListener("toggle", (ev) => {
+      if (!ev.isTrusted) return;
+      const id = d.dataset.id;
+      userSet.add(id);
+      if (d.open) openIds.add(id); else openIds.delete(id);
+    }));
+    pager.innerHTML = pagerHTML(st.page, data.pages || 1);
+    pager.hidden = !pager.innerHTML;
+    if (st.scroll && st.targetId != null) {
+      st.scroll = false;
+      const el = document.getElementById(`e-${st.targetId}`);
+      if (el) requestAnimationFrame(() => el.scrollIntoView({ block: "start", behavior: "smooth" }));
+    }
+  }
+
+  pager.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-page]");
+    if (!b || b.disabled) return;
+    st.page = Number(b.dataset.page);
+    st.targetId = null;
+    clearLink();
+    load(null).then(() => document.querySelector("h1").scrollIntoView({ block: "start", behavior: "smooth" }));
+  });
+  monthSel.addEventListener("change", () => {
+    st.month = monthSel.value;
+    st.page = 1;
+    st.targetId = null;
+    clearLink();
+    load(null);
+  });
+  window.addEventListener("hashchange", () => { const j = readLocation(); if (j.jump) load(j); });
+
+  loadMonths();
+  load(readLocation());
 })();
 </script>
 </body>
