@@ -15,8 +15,11 @@ html,body{margin:0;background:
 .stream{position:relative;aspect-ratio:16/9;width:100%;overflow:hidden;border-radius:14px;
   box-shadow:0 10px 30px -12px rgba(70,50,130,.45), 0 0 0 3px #fff, 0 0 0 5px var(--line);
   isolation:isolate; background:#cfc6ea}
-.bg{position:absolute;inset:-2%;background:url(assets/room.jpg) center/cover no-repeat;
+.bg{position:absolute;inset:-2%;z-index:0;background:url(assets/room.jpg) center/cover no-repeat;
   image-rendering:pixelated; animation:drift 40s ease-in-out infinite alternate}
+/* z-index:0 makes .bg its own stacking context even when the drift animation is off
+   (prefers-reduced-motion), so bg.js's crossfade layers (inline z-index 2, 3, ...) stay
+   below the avatar (z-index 2) and overlays (z-index 3). */
 @keyframes drift{from{transform:translate(0,0) scale(1.02)}to{transform:translate(-1.2%,.6%) scale(1.04)}}
 .vignette{position:absolute;inset:0;pointer-events:none;
   background:linear-gradient(to bottom, rgba(40,30,80,.18), transparent 22%, transparent 62%, rgba(40,30,80,.38))}
