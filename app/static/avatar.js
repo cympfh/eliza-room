@@ -25,7 +25,7 @@ const VS = `
 attribute vec2 a_uv;
 uniform vec2 u_scale;      // image size relative to clip space
 uniform vec2 u_offset;
-uniform float u_breath, u_yaw, u_pitch, u_roll, u_hair, u_catX, u_catY, u_sway;
+uniform float u_breath, u_yaw, u_pitch, u_roll, u_hair, u_catX, u_catY, u_sway, u_wingY, u_wingX;
 varying vec2 v_uv;
 float sstep(float a, float b, float x){ return smoothstep(a, b, x); }
 void main(){
@@ -33,10 +33,12 @@ void main(){
   float x = uv.x, y = uv.y;
   float headW = 1.0 - sstep(0.60, 0.76, y);
   float bodyW = 1.0 - headW;
-  float faceW = exp(-((x-0.5)*(x-0.5)/0.022 + (y-0.53)*(y-0.53)/0.03));
-  float catW  = (1.0 - sstep(0.17, 0.30, y)) * exp(-(x-0.48)*(x-0.48)/0.05);
-  float side  = (1.0 - sstep(0.06, 0.27, x)) + sstep(0.73, 0.94, x);
-  float sideW = side * sstep(0.40, 0.74, y) * (1.0 - sstep(0.74, 0.80, y));
+  float faceW = exp(-((x-0.5)*(x-0.5)/0.022 + (y-0.51)*(y-0.51)/0.03));
+  float catW  = (1.0 - sstep(0.12, 0.26, y)) * exp(-(x-0.5)*(x-0.5)/0.04);
+  float wingW = exp(-(y-0.40)*(y-0.40)/0.006) * ((1.0 - sstep(0.19, 0.24, x)) + sstep(0.76, 0.81, x));
+  float wingSide = x < 0.5 ? -1.0 : 1.0;
+  float side  = (1.0 - sstep(0.12, 0.32, x)) + sstep(0.68, 0.88, x);
+  float sideW = side * sstep(0.38, 0.68, y) * (1.0 - sstep(0.68, 0.74, y)) * (1.0 - wingW);
   vec2 p = uv;
 
   // breathing: shoulders rise and widen a little, head rides along
@@ -59,8 +61,12 @@ void main(){
   p.x += u_yaw * (front - back) + u_yaw * 0.004 * bodyW;
   p.y += u_pitch * (0.010 * headW + 0.018 * faceW);
 
+  // wings: float + flutter, lag behind the head, a bit of parallax opposite to the face
+  p.y += u_wingY * wingW * 0.018;
+  p.x += (u_wingX * 0.020 - u_yaw * 0.010) * wingW + u_wingY * wingW * wingSide * 0.006;
+
   // hair physics (lagging spring) - strength grows toward the tips
-  float tip = sstep(0.40, 0.76, y);
+  float tip = sstep(0.38, 0.70, y);
   p.x += u_hair * sideW * (0.6 + tip) * 0.030;
   p.x += u_sway * 0.004 * sideW * tip;
 
@@ -157,7 +163,7 @@ async function createMeshAvatar(canvas) {
   gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
   const U = {};
-  for (const n of ["u_scale", "u_offset", "u_breath", "u_yaw", "u_pitch", "u_roll", "u_hair", "u_catX", "u_catY", "u_sway", "u_blinkAmt", "u_mouthAmt"])
+  for (const n of ["u_scale", "u_offset", "u_breath", "u_yaw", "u_pitch", "u_roll", "u_hair", "u_catX", "u_catY", "u_sway", "u_wingX", "u_wingY", "u_blinkAmt", "u_mouthAmt"])
     U[n] = gl.getUniformLocation(prog, n);
 
   // ---- input: pointer / device orientation / idle drift
@@ -180,7 +186,7 @@ async function createMeshAvatar(canvas) {
   addEventListener("deviceorientation", onOrient, { passive: true });
 
   const yawS = spring(28, 9), pitchS = spring(28, 9), rollS = spring(20, 7);
-  const hairS = spring(30, 3.2), catXS = spring(22, 2.6), catYS = spring(40, 5);
+  const hairS = spring(30, 3.2), catXS = spring(22, 2.6), catYS = spring(40, 5), wingXS = spring(14, 2.0);
   let talking = false, mouth = 0, mouthT = 0;
   let blinkAt = performance.now() + 1500, blinkStart = -1, doubleBlink = false;
 
@@ -224,6 +230,9 @@ async function createMeshAvatar(canvas) {
     const breath = (Math.sin(t * 2 * Math.PI / 3.6) * 0.5 + 0.5) * amp;
     const catY = catYS.step(-breath, dt) + breath + Math.max(0, Math.sin(t * 0.8)) * 0.15;
 
+    const wingX = wingXS.step(yaw, dt) - yaw;
+    const wingY = Math.sin(t * 1.9) * 0.7 + Math.sin(t * 0.7 + 1) * 0.4 + breath * 0.5;
+
     // blink
     let blinkAmt = 0;
     if (blinkStart < 0 && now >= blinkAt) { blinkStart = now; }
@@ -252,6 +261,8 @@ async function createMeshAvatar(canvas) {
     gl.uniform1f(U.u_hair, hair * 1.6);
     gl.uniform1f(U.u_catX, catX * 1.8);
     gl.uniform1f(U.u_catY, catY);
+    gl.uniform1f(U.u_wingX, wingX * 1.6);
+    gl.uniform1f(U.u_wingY, wingY);
     gl.uniform1f(U.u_sway, Math.sin(t * 1.7) * amp);
     gl.uniform1f(U.u_blinkAmt, blinkAmt);
     gl.uniform1f(U.u_mouthAmt, mouth);
