@@ -35,3 +35,12 @@ curl -sS -X POST https://s.cympfh.cc/eliza-room/api/hitokoto \
 pip install -r requirements.txt
 ELIZA_ROOM_DATA_DIR=./data ELIZA_ROOM_TOKEN=dev uvicorn app.main:app --port 8099
 ```
+
+## 背景の切り替え
+
+`app/static/bg.js` が JST の時間帯と `api/state` の天気から `app/static/assets/bg/*.webp` を選んでクロスフェードする。
+- 時間帯: 朝 5-10 / 昼 10-16 / 夕方 16-18:30 / 夜 それ以外（11-2月は 6-10 / 10-15:30 / 15:30-17:15 / 夜、3・10月は夕方 16-18）
+- 天気: 雪 → 雪 / `raining` か 雨・雷 → 雨 / それ以外（くもり・不明含む）→ 晴れ
+- 雪は昼系(朝・昼)=day-snow、夕方・夜=night-snow
+- 失敗時は元の `room.jpg` のまま。`?bg=night-rain` で固定表示（`?bg=original` で無効）
+- 5分ごとに天気を取得、1分ごとに時間帯を再評価
