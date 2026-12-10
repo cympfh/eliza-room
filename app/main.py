@@ -6,6 +6,7 @@ import hmac
 import re
 import secrets
 import json
+import time
 import os
 import sqlite3
 from contextlib import contextmanager
@@ -375,6 +376,78 @@ def hidden_delete(slug: str, entry_id: int, authorization: Optional[str] = Heade
     if not n:
         raise HTTPException(404, "Not Found")
     return JSONResponse({"deleted": entry_id}, headers=NOINDEX)
+
+
+# ---------------------------------------------------------------------------
+# Knock: a bland public endpoint used by a hidden gesture on the diary list.
+# The client reports the timing of recent open/close toggles; if the pattern is
+# a quick burst (>= KNOCK_TAPS toggles, total span <= KNOCK_WINDOW_MS, no gap
+# between consecutive toggles > KNOCK_MAX_GAP_MS) and a hidden path is
+# configured, the relative path to it is returned. Otherwise a plain 404, the
+# same as any unknown URL. The hidden path itself is only in the DB.
+# ---------------------------------------------------------------------------
+KNOCK_TAPS = 10
+KNOCK_WINDOW_MS = 5000
+KNOCK_MAX_GAP_MS = 1200
+KNOCK_RATE_LIMIT = 30          # requests
+KNOCK_RATE_PERIOD = 60.0       # seconds, per client IP
+_knock_hits: dict[str, list[float]] = {}
+
+
+class KnockIn(BaseModel):
+    taps: list[float] = Field(default_factory=list, max_length=64)
+
+
+def knock_pattern_ok(taps: list[float]) -> bool:
+    if len(taps) < KNOCK_TAPS:
+        return False
+    recent = taps[-KNOCK_TAPS:]
+    for t in recent:
+        if not (0 <= t <= 3_600_000) or t != t:  # sane, finite, non-negative
+            return False
+    for a, b in zip(recent, recent[1:]):
+        if b < a or b - a > KNOCK_MAX_GAP_MS:
+            return False
+    return recent[-1] - recent[0] <= KNOCK_WINDOW_MS
+
+
+def knock_rate_ok(ip: str) -> bool:
+    now = time.monotonic()
+    hits = [t for t in _knock_hits.get(ip, []) if now - t < KNOCK_RATE_PERIOD]
+    if len(hits) >= KNOCK_RATE_LIMIT:
+        return False
+    hits.append(now)
+    _knock_hits[ip] = hits
+    if len(_knock_hits) > 10000:  # bound memory: drop clients with no recent hits
+        for k in [k for k, v in _knock_hits.items() if not v or now - v[-1] >= KNOCK_RATE_PERIOD]:
+            del _knock_hits[k]
+    return True
+
+
+def client_ip(request: Request) -> str:
+    fwd = request.headers.get("x-forwarded-for", "")
+    if fwd:
+        return fwd.split(",")[0].strip()
+    return request.client.host if request.client else "?"
+
+
+@app.post("/api/knock", include_in_schema=False)
+async def knock(request: Request):
+    not_found = JSONResponse({"detail": "Not Found"}, status_code=404, headers=NOINDEX)
+    if not knock_rate_ok(client_ip(request)):
+        return not_found
+    try:
+        k = KnockIn.model_validate_json(await request.body() or b"{}")
+    except ValidationError:
+        return not_found
+    if not knock_pattern_ok(k.taps):
+        return not_found
+    with db() as con:
+        slug = current_slug(con)
+    if not slug or not _SLUG_RE.fullmatch(slug):
+        return not_found
+    # relative to the page directory (the public page is always served with a trailing slash)
+    return JSONResponse({"next": f"{slug}/"}, headers=NOINDEX)
 
 
 @app.get("/")

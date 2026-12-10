@@ -79,7 +79,7 @@ img.eliza{object-fit:contain}
 .entries{list-style:none;margin:0;padding:0}
 .entries li{border-bottom:1px solid var(--line)}
 .entries li:last-child{border-bottom:0}
-.entries details summary{list-style:none;cursor:pointer;display:flex;gap:12px;align-items:baseline;padding:11px 2px}
+.entries details summary{list-style:none;cursor:pointer;display:flex;gap:12px;align-items:baseline;padding:11px 2px;touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
 .entries details summary::-webkit-details-marker{display:none}
 .entries .d{font-family:var(--dot);font-size:12px;color:var(--lav2);white-space:nowrap}
 .entries .t{font-weight:700;flex:1}

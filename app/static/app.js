@@ -95,6 +95,42 @@ function render(st) {
   }));
 }
 
+// Diary open/close taps. A quick burst (10 toggles, within 5 s, no gap over
+// 1.2 s) asks the server whether it leads anywhere; the answer, if any, is a
+// relative path. Counted from clicks/taps on a <summary> (mouse, touch,
+// keyboard), not from <details> "toggle" events, because re-rendering the list
+// can fire "toggle" by itself.
+let taps = [], knockPending = false;
+const TAP_N = 10, TAP_WINDOW = 5000, TAP_GAP = 1200;
+$("entries").addEventListener("click", (e) => {
+  const sum = e.target.closest && e.target.closest("summary");
+  if (!sum || !$("entries").contains(sum)) return;
+  const now = performance.now();
+  if (taps.length && now - taps[taps.length - 1] > TAP_GAP) taps = [];
+  taps.push(now);
+  if (taps.length > TAP_N) taps.shift();
+  if (taps.length === TAP_N && now - taps[0] <= TAP_WINDOW && !knockPending) {
+    const rel = taps.map((t) => Math.round(t - taps[0]));
+    taps = [];
+    knock(rel);
+  }
+});
+
+async function knock(rel) {
+  knockPending = true;
+  try {
+    const r = await fetch("api/knock", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ taps: rel }), cache: "no-store", referrerPolicy: "no-referrer",
+    });
+    if (!r.ok) return;
+    const j = await r.json();
+    if (typeof j.next === "string" && /^[A-Za-z0-9_-]{32,128}\/$/.test(j.next)) {
+      location.assign(new URL(j.next, new URL("./", location.href)).href);
+    }
+  } catch (e) { /* ignore */ } finally { knockPending = false; }
+}
+
 async function refresh() {
   try {
     const r = await fetch("api/state", { cache: "no-store" });
