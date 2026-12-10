@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Elizaの部屋</title>
+<meta name="description" content="Elizaの部屋。いまの様子と日記。">
+<meta name="theme-color" content="#e9e4f5">
+<link rel="icon" href="assets/eliza_base.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DotGothic16&family=M+PLUS+Rounded+1c:wght@400;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main class="wrap">
+  <section class="stream" aria-label="Elizaの部屋 ライブビュー">
+    <div class="bg"></div>
+    <div class="vignette"></div>
+
+    <div class="ov tl">
+      <div class="live"><span class="dot"></span>LIVE<span class="uptime" id="uptime">--:--</span></div>
+      <div class="doing">
+        <div class="doing-h">今やってること</div>
+        <div class="doing-s" id="status">…</div>
+        <div class="doing-a" id="activity"></div>
+      </div>
+    </div>
+
+    <div class="ov tr">
+      <div class="clock" id="clock">--:--</div>
+      <div class="date" id="date">----</div>
+      <div class="wx" id="wx"><span class="wx-i">·</span><span class="wx-l">天気を取得中</span></div>
+    </div>
+
+    <canvas class="eliza" id="eliza" aria-label="Eliza"></canvas>
+
+    <div class="ov bl">
+      <div class="caption" id="caption" aria-live="polite"><span id="captionText"></span><span class="caret"></span></div>
+      <div class="plate"><span class="plate-name">Eliza</span><span class="plate-sub">のおへや</span></div>
+    </div>
+  </section>
+
+  <section class="dash">
+    <div class="card temp">
+      <div class="card-h">おへや</div>
+      <div class="big"><span id="roomT">--</span><small>℃</small></div>
+      <div class="sub">湿度 <b id="roomH">--</b>%</div>
+      <svg class="spark" id="sparkRoom" viewBox="0 0 100 28" preserveAspectRatio="none"></svg>
+    </div>
+    <div class="card temp">
+      <div class="card-h">そと</div>
+      <div class="big"><span id="outT">--</span><small>℃</small></div>
+      <div class="sub">湿度 <b id="outH">--</b>%</div>
+      <svg class="spark" id="sparkOut" viewBox="0 0 100 28" preserveAspectRatio="none"></svg>
+    </div>
+    <div class="meta" id="updated">センサー: --</div>
+
+    <div class="card diary">
+      <div class="diary-h"><span>Elizaの日記</span><span class="count" id="diaryCount"></span></div>
+      <ol class="entries" id="entries"><li class="empty">まだ日記はありません</li></ol>
+    </div>
+  </section>
+
+  <footer>Elizaの部屋 · 1分ごとに更新</footer>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>
