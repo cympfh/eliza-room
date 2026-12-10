@@ -32,7 +32,7 @@ curl -sS -X POST https://s.cympfh.cc/eliza-room/api/hitokoto \
 
 ## アバター
 
-`app/static/avatar.js`。バストアップ 1 枚を WebGL のグリッドメッシュで変形する疑似 Live2D（呼吸・まばたき・髪と猫の遅れ揺れ・マウス／端末の傾きに追従する首振り・ひとこと表示中の口パク）。
+`app/static/avatar.js`。バストアップを WebGL のグリッドメッシュで変形する疑似 Live2D（呼吸・まばたき（目は eye-open 0..1 のレイヤー式: 白目・虹彩・上まつげ・下まつげ・まぶた肌、`tools/eyes/` 参照）・髪と猫の遅れ揺れ・マウス／端末の傾きに追従する首振り・ひとこと表示中の口パク）。
 本物の Cubism モデルがあれば `?live2d=<model3.json の URL>`（または `window.ELIZA_LIVE2D`）で pixi-live2d-display に切り替わる。
 
 ## ローカル
