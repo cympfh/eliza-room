@@ -32,6 +32,7 @@ function typeCaption(text) {
   clearInterval(typeTimer);
   const el = $("captionText"); const chars = [...text]; let i = 0;
   el.textContent = "";
+  if (!chars.length) { avatar.setTalking(false); return; }
   avatar.setTalking(true);
   typeTimer = setInterval(() => {
     el.textContent = chars.slice(0, ++i).join("");
